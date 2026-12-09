@@ -1,5 +1,5 @@
 ﻿// <copyright>
-// Copyright 2021 by Kingdom First Solutions
+// Copyright 2026 by Kingdom First Solutions
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -19,6 +19,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data.Entity;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Web.UI;
 using System.Web.UI.WebControls;
 using Rock;
@@ -60,6 +61,11 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         public List<AttributeCache> AvailableAttributes { get; set; }
 
         private bool _canAddEditDelete = false;
+
+        /// <summary>
+        /// Allowed characters for the icon CSS class (letters, digits, spaces, hyphens and underscores).
+        /// </summary>
+        protected const string IconCssClassPattern = "^[a-zA-Z0-9 _-]*$";
 
         #endregion Properties
 
@@ -113,6 +119,19 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             gList.Actions.ShowAdd = _canAddEditDelete;
             gList.Actions.AddClick += gList_AddClick;
             gList.IsDeleteEnabled = _canAddEditDelete;
+
+            // Only people with Edit may open or reorder templates.
+            if ( _canAddEditDelete )
+            {
+                gList.RowSelected += gList_Edit;
+                gList.GridReorder += gList_GridReorder;
+            }
+
+            var reorderField = gList.ColumnsOfType<ReorderField>().FirstOrDefault();
+            if ( reorderField != null )
+            {
+                reorderField.Visible = _canAddEditDelete;
+            }
         }
 
         /// <summary>
@@ -188,7 +207,17 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// <param name="e">The <see cref="EventArgs"/> instance containing the event data.</param>
         protected void mdAddNoteTemplate_SaveClick( object sender, EventArgs e )
         {
+            if ( !_canAddEditDelete )
+            {
+                mdAddNoteTemplate.Hide();
+                return;
+            }
+
             var result = AddNote( hfNoteTemplateId.Value.AsInteger() );
+            if ( !result )
+            {
+                return;
+            }
 
             mdAddNoteTemplate.Hide();
             BindGrid();
@@ -201,7 +230,17 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// <param name="e">The <see cref="EventArgs"/> instance containing the event data.</param>
         protected void mdAddNoteTemplate_SaveThenAddClick( object sender, EventArgs e )
         {
+            if ( !_canAddEditDelete )
+            {
+                mdAddNoteTemplate.Hide();
+                return;
+            }
+
             var result = AddNote( hfNoteTemplateId.Value.AsInteger() );
+            if ( !result )
+            {
+                return;
+            }
 
             BindGrid();
             mdAddNoteTemplate.Title = "Add Template";
@@ -223,7 +262,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                     Literal lIcon = e.Row.FindControl( "lIcon" ) as Literal;
                     if ( lIcon != null )
                     {
-                        lIcon.Text = string.Format( "<i class=\"{0}\"></i>", noteTemplate.Icon );
+                        lIcon.Text = string.Format( "<i class=\"{0}\"></i>", noteTemplate.Icon.EncodeHtml() );
                     }
                 }
             }
@@ -238,6 +277,11 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// <exception cref="System.NotImplementedException"></exception>
         protected void gList_AddClick( object sender, EventArgs e )
         {
+            if ( !_canAddEditDelete )
+            {
+                return;
+            }
+
             ShowDetail( 0 );
             mdAddNoteTemplate.Title = "Add Template";
             mdAddNoteTemplate.Show();
@@ -250,6 +294,11 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// <param name="e">The <see cref="RowEventArgs" /> instance containing the event data.</param>
         protected void gList_Edit( object sender, RowEventArgs e )
         {
+            if ( !_canAddEditDelete )
+            {
+                return;
+            }
+
             ShowDetail( e.RowKeyId );
             mdAddNoteTemplate.Title = "Edit Template";
             mdAddNoteTemplate.Show();
@@ -262,6 +311,12 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// <param name="e">The <see cref="RowEventArgs"/> instance containing the event data.</param>
         protected void gList_Delete( object sender, RowEventArgs e )
         {
+            if ( !_canAddEditDelete )
+            {
+                BindGrid();
+                return;
+            }
+
             var rockContext = new RockContext();
             NoteTemplateService service = new NoteTemplateService( rockContext );
             NoteTemplate noteTemplate = service.Get( e.RowKeyId );
@@ -291,6 +346,12 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// <param name="e"></param>
         protected void gList_GridReorder( object sender, GridReorderEventArgs e )
         {
+            if ( !_canAddEditDelete )
+            {
+                BindGrid();
+                return;
+            }
+
             using ( var rockContext = new RockContext() )
             {
                 NoteTemplateService noteTemplateService = new NoteTemplateService( rockContext );
@@ -360,7 +421,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// </summary>
         private bool AddNote( int noteTemplateId )
         {
-            if ( Page.IsValid )
+            if ( Page.IsValid && IsUserAuthorized( Authorization.EDIT ) )
             {
                 RockContext rockContext = new RockContext();
                 NoteTemplateService noteTemplateService = new NoteTemplateService( rockContext );
@@ -379,7 +440,14 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                     lastNoteTemplate = noteTemplateService.Queryable().OrderByDescending( b => b.Order ).FirstOrDefault();
                 }
 
-                noteTemplate.Icon = tbIcon.Text;
+                // The icon is written into class attributes, so only allow CSS class characters.
+                var icon = tbIcon.Text.Trim();
+                if ( !Regex.IsMatch( icon, IconCssClassPattern ) )
+                {
+                    return false;
+                }
+
+                noteTemplate.Icon = icon;
 
                 noteTemplate.Note = tbNote.Text;
 

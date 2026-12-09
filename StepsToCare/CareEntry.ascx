@@ -11,6 +11,7 @@
 </style>
 <asp:UpdatePanel runat="server" ID="upnlCareEntry">
     <ContentTemplate>
+        <Rock:NotificationBox ID="nbAccessDenied" runat="server" NotificationBoxType="Warning" Visible="false" Text="You are not authorized to view this care need." />
         <asp:Panel ID="pnlView" runat="server" CssClass="panel panel-block">
             <asp:HiddenField ID="hfCareNeedId" runat="server" />
             <div class="panel-heading">
