@@ -381,8 +381,8 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         }
 
         /// <summary>
-        /// Hides the care need when access is denied. The other blocks on the page (such as the Care Notes block) are
-        /// hidden in <see cref="OnLoad(EventArgs)"/>, see <see cref="HideSecondaryBlocksIfDenied"/>.
+        /// Hides the care need when access is denied. Rock (17.11+) does not give a care need the person may not view
+        /// to the other blocks on the page (such as the Care Notes block) as their context entity.
         /// </summary>
         private void ShowAccessDenied()
         {
@@ -390,37 +390,6 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             pnlView.Visible = false;
             hfCareNeedId.Value = string.Empty;
             confirmExit.Enabled = false;
-        }
-
-        /*
-            12/9/26 - CLAUDE
-
-            The Care Notes block on this page takes the care need from the CareNeedId page parameter as its context
-            entity. Rock only checks VIEW on the context entity (and so CareNeed.IsAuthorized) from 17.11 on, so on
-            earlier versions the notes of a denied need would still be shown. RockPage.HideSecondaryBlocks only reaches
-            the blocks already in the control tree, and OnInit runs while the blocks are still being added (Care Notes
-            is normally added after this block), so this runs in OnLoad, on every request, once every block is loaded.
-
-            Reason: Hide the Care Notes block for denied care needs on Rock versions before 17.11.
-        */
-
-        /// <summary>
-        /// Hides the secondary blocks on the page (such as the Care Notes block) when the care need in the page
-        /// parameter exists and the current person may not access it.
-        /// </summary>
-        private void HideSecondaryBlocksIfDenied()
-        {
-            var careNeedId = PageParameter( PageParameterKey.CareNeedId ).AsInteger();
-            if ( careNeedId <= 0 )
-            {
-                return;
-            }
-
-            var careNeed = new CareNeedService( new RockContext() ).Get( careNeedId );
-            if ( careNeed != null && !CanAccessCareNeed( careNeed ) )
-            {
-                RockPage.HideSecondaryBlocks( this, true );
-            }
         }
 
         #endregion Properties
@@ -475,8 +444,6 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         protected override void OnLoad( EventArgs e )
         {
             base.OnLoad( e );
-
-            HideSecondaryBlocksIfDenied();
 
             confirmExit.Enabled = pnlView.Visible;
         }
