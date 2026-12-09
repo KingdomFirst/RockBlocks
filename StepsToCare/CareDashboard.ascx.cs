@@ -1062,8 +1062,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                     var hasParentNeed = false;
                     if ( careNeed.ChildNeeds != null &&
                             (
-                                ( careNeed.ChildNeeds.Any( cn => !cn.AssignedPersons.Any( ap => ap.PersonAliasId == CurrentPersonAliasId ) ) && _canViewAll ) ||
-                                ( careNeed.ChildNeeds.Any( cn => cn.AssignedPersons.Any( ap => ap.PersonAliasId == CurrentPersonAliasId ) ) && !_canViewAll )
+                                ( careNeed.ChildNeeds.Any( cn => IsChildNeedListed( cn ) ) )
                             )
                        )
                     {
@@ -1453,7 +1452,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                         if ( completeChildNeeds && careNeed.ChildNeeds.Any() )
                         {
-                            foreach ( var childneed in careNeed.ChildNeeds )
+                            foreach ( var childneed in careNeed.ChildNeeds.Where( CanAccessCareNeed ).ToList() )
                             {
                                 var childNeedChanges = new History.HistoryChangeList();
                                 History.EvaluateChange( changes, "Child Need Status", childneed.StatusValueId, completeValue, completeValue.Id );
@@ -1497,7 +1496,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                         if ( completeChildNeeds && careNeed.ChildNeeds.Any() )
                         {
-                            foreach ( var childneed in careNeed.ChildNeeds )
+                            foreach ( var childneed in careNeed.ChildNeeds.Where( CanAccessCareNeed ).ToList() )
                             {
                                 createNote( rockContext, childneed.Id, "Marked Complete from Parent Need" );
                             }
@@ -2954,11 +2953,20 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                 return qry;
             }
 
+            // Workers Only needs always need the Care Workers action, even for assigned workers (as in PermissionFilterQuery).
+            if ( !_canViewCareWorker )
+            {
+                qry = qry.Where( cn => !cn.WorkersOnly );
+            }
+
+            if ( _canViewAll )
+            {
+                return qry;
+            }
+
             var currentPersonId = CurrentPersonId ?? 0;
-            var canViewAll = _canViewAll;
             return qry.Where( cn => cn.AssignedPersons.Any( ap => ap.PersonAlias.PersonId == currentPersonId )
-                || ( cn.ParentNeedId.HasValue && cn.ParentNeed.AssignedPersons.Any( ap => ap.PersonAlias.PersonId == currentPersonId ) )
-                || ( canViewAll && !cn.WorkersOnly ) );
+                || ( cn.ParentNeedId.HasValue && cn.ParentNeed.AssignedPersons.Any( ap => ap.PersonAlias.PersonId == currentPersonId ) ) );
         }
 
         /// <summary>
@@ -2984,6 +2992,25 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             return CanAccessCareNeed( careNeed ) ? careNeed : null;
         }
 
+        /// <summary>
+        /// Whether a child need is listed under its parent on the grid. View All users see the children they are not
+        /// assigned to (the others are listed on their own); everyone else sees the children assigned to them. Workers Only
+        /// children also need the Care Workers action, the same rule as <see cref="PermissionFilterQuery"/> and
+        /// <see cref="CareUtilities.CanViewCareNeed(CareNeed, Person, bool, bool)"/>, so every listed child can be acted on.
+        /// </summary>
+        /// <param name="childNeed">The child need.</param>
+        /// <returns><c>true</c> if the child need is listed under its parent.</returns>
+        private bool IsChildNeedListed( CareNeed childNeed )
+        {
+            if ( childNeed.WorkersOnly && !_canViewCareWorker )
+            {
+                return false;
+            }
+
+            var isAssigned = childNeed.AssignedPersons.Any( ap => ap.PersonAliasId == CurrentPersonAliasId );
+            return _canViewAll ? !isAssigned : isAssigned;
+        }
+
         private void AddChildNeedsToList( List<CareNeed> list )
         {
             var _savedChildNeeds = new Dictionary<CareNeed, IEnumerable<CareNeed>>();
@@ -2991,14 +3018,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             {
                 if ( li.ChildNeeds != null && li.ChildNeeds.Any() )
                 {
-                    if ( _canViewAll )
-                    {
-                        _savedChildNeeds.Add( li, li.ChildNeeds.Where( cn => !cn.AssignedPersons.Any( ap => ap.PersonAliasId == CurrentPersonAliasId ) ) );
-                    }
-                    else
-                    {
-                        _savedChildNeeds.Add( li, li.ChildNeeds.Where( cn => cn.AssignedPersons.Any( ap => ap.PersonAliasId == CurrentPersonAliasId ) ) );
-                    }
+                    _savedChildNeeds.Add( li, li.ChildNeeds.Where( cn => IsChildNeedListed( cn ) ).ToList() );
                 }
             }
             foreach ( var di in _savedChildNeeds )
@@ -3256,7 +3276,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                     if ( snoozeChildNeeds && careNeed.ChildNeeds.Any() )
                     {
-                        foreach ( var childneed in careNeed.ChildNeeds )
+                        foreach ( var childneed in careNeed.ChildNeeds.Where( CanAccessCareNeed ).ToList() )
                         {
                             var childNeedChanges = new History.HistoryChangeList();
                             History.EvaluateChange( changes, "Child Need Status", childneed.StatusValueId, snoozeValue, snoozeValue.Id );
@@ -3310,7 +3330,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                     if ( snoozeChildNeeds && careNeed.ChildNeeds.Any() )
                     {
-                        foreach ( var childneed in careNeed.ChildNeeds )
+                        foreach ( var childneed in careNeed.ChildNeeds.Where( CanAccessCareNeed ).ToList() )
                         {
                             createNote( rockContext, childneed.Id, $"Marked {GetAttributeValue( AttributeKey.SnoozeActionText )} from Parent Need" );
                         }
@@ -3325,15 +3345,18 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
             if ( careNeed != null )
             {
-                // Only pass notes the current person may view (this excludes other people's private notes).
+                var catTouchTemplates = _touchTemplates.GetValueOrDefault( careNeed.CategoryValueId.Value, new List<TouchTemplate>() );
+                var touchTemplateNoteTexts = catTouchTemplates.Where( t => t.NoteTemplate != null ).Select( t => t.NoteTemplate.Note ).ToList();
+
+                // Notes the current person may not view (such as other people's private notes) are passed as redacted
+                // copies, so the touch counts match the grid flags without exposing their text.
                 var careNeedNotesList = new NoteService( rockContext )
                     .GetByNoteTypeId( _careNeedNoteTypes.Any() ? _careNeedNoteTypes.FirstOrDefault().Id : 0 )
                     .AsNoTracking()
                     .Where( n => n.EntityId == careNeed.Id )
                     .ToList()
-                    .Where( n => n.IsAuthorized( Authorization.VIEW, CurrentPerson ) )
+                    .Select( n => n.IsAuthorized( Authorization.VIEW, CurrentPerson ) ? n : GetRedactedNote( n, touchTemplateNoteTexts ) )
                     .ToList();
-                var catTouchTemplates = _touchTemplates.GetValueOrDefault( careNeed.CategoryValueId.Value, new List<TouchTemplate>() );
 
                 var lavaTemplate = GetAttributeValue( AttributeKey.QuickNoteStatusTemplate );
 
@@ -3349,6 +3372,42 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                 SetupNoteTimeline( careNeed );
             }
+        }
+
+        /*
+            12/9/26 - CLAUDE
+
+            The Quick Note Status template counts touches from CareNeedNotes, while the grid flags
+            (gList_RowDataBound) count every note on the need. Dropping the notes the person may not view made the two
+            disagree, so those notes are passed as copies that keep only what the counts use (author, dates, caption,
+            foreign guid). The text is kept only when it is exactly a touch template's note text, which the person
+            already sees, so the per-template counts by text still match.
+
+            Reason: Keep the Make Note touch counts in line with the grid without exposing private note text.
+        */
+
+        /// <summary>
+        /// Gets a copy of a note the current person may not view, without its text (unless the text is a touch template's
+        /// note text).
+        /// </summary>
+        /// <param name="note">The note.</param>
+        /// <param name="touchTemplateNoteTexts">The note texts of the touch templates.</param>
+        /// <returns>The redacted note.</returns>
+        private static Note GetRedactedNote( Note note, List<string> touchTemplateNoteTexts )
+        {
+            return new Note
+            {
+                Id = note.Id,
+                Guid = note.Guid,
+                NoteTypeId = note.NoteTypeId,
+                EntityId = note.EntityId,
+                Caption = note.Caption,
+                IsPrivateNote = note.IsPrivateNote,
+                ForeignGuid = note.ForeignGuid,
+                CreatedByPersonAliasId = note.CreatedByPersonAliasId,
+                CreatedDateTime = note.CreatedDateTime,
+                Text = note.Text != null && touchTemplateNoteTexts.Contains( note.Text ) ? note.Text : string.Empty
+            };
         }
 
         private AvatarColors GetNoteTemplateColor( NoteTemplate noteTemplate )
