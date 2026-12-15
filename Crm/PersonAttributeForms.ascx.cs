@@ -22,6 +22,8 @@
 // * This adds ability to include person properties as form fields
 // * Added Conditional Field/Form Field Filter support to person attributes
 // * Added support for signature documents as part of the process
+// * Requires an adult family member, or Edit permission on the person in 'Anyone' mode, to complete the form for someone else
+// * Validates connection requests, opportunities and groups passed in the URL before using them
 // </notice>
 //
 using System;
@@ -258,31 +260,17 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
                     {
                         errorMsg = "You are currently in Logged in Person Only mode.";
                     }
+                    else if ( CanCurrentPersonActFor( paramPerson, personMode ) )
+                    {
+                        _person = paramPerson;
+                    }
                     else if ( personMode == "Family Members" )
                     {
-                        var foundCurrentPerson = false;
-                        if ( CurrentPerson != null )
-                        {
-                            foreach ( var member in paramPerson.GetFamilyMembers( true ) )
-                            {
-                                if ( member.PersonId == CurrentPerson.Id )
-                                {
-                                    foundCurrentPerson = true;
-                                }
-                            }
-                        }
-                        if ( foundCurrentPerson )
-                        {
-                            _person = paramPerson;
-                        }
-                        else
-                        {
-                            errorMsg = "You must be a family member to fill out the form for this person.";
-                        }
+                        errorMsg = "You must be an adult family member to fill out the form for this person.";
                     }
                     else
                     {
-                        _person = paramPerson;
+                        errorMsg = "You are not authorized to fill out the form for this person.";
                     }
                 }
                 else
@@ -305,8 +293,11 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
 
                     if ( displayFamilyMemberPicker && personMode != "Logged in Person only" )
                     {
+                        // Only list people the current person is allowed to open the form for.
                         var familyMembers = _person.GetFamilyMembers( true )
                                         .Select( m => m.Person )
+                                        .ToList()
+                                        .Where( m => CanCurrentPersonActFor( m, personMode ) )
                                         .ToList();
 
                         if ( familyMembers.Count() > 1 )
@@ -338,7 +329,7 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
                         UpdateProgress();
                     }
 
-                    if ( _mode == "EDIT" )
+                    if ( _mode == "EDIT" && IsUserAuthorized( Authorization.EDIT ) )
                     {
                         string postbackArgs = Request.Params["__EVENTARGUMENT"];
                         if ( !string.IsNullOrWhiteSpace( postbackArgs ) )
@@ -497,6 +488,11 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
 
         protected void btnSave_Click( object sender, EventArgs e )
         {
+            if ( !IsUserAuthorized( Authorization.EDIT ) )
+            {
+                return;
+            }
+
             SetAttributeValue( "DisplayProgressBar", cbDisplayProgressBar.Checked.ToString() );
             SetAttributeValue( "SaveValues", ddlSaveValues.SelectedValue );
 
@@ -741,6 +737,11 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
         /// <param name="e">The <see cref="EventArgs"/> instance containing the event data.</param>
         protected void dlgField_SaveClick( object sender, EventArgs e )
         {
+            if ( !IsUserAuthorized( Authorization.EDIT ) )
+            {
+                return;
+            }
+
             var formGuid = hfFormGuid.Value.AsGuid();
             var attributeGuid = hfAttributeGuid.Value.AsGuid();
 
@@ -863,6 +864,11 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
         /// <param name="e">The <see cref="EventArgs"/> instance containing the event data.</param>
         protected void dlgFieldFilter_SaveClick( object sender, EventArgs e )
         {
+            if ( !IsUserAuthorized( Authorization.EDIT ) )
+            {
+                return;
+            }
+
             Guid formGuid = hfFormGuidFilter.Value.AsGuid();
             Guid formFieldGuid = hfFormFieldGuidFilter.Value.AsGuid();
             var formField = FormState.FirstOrDefault( f => f.Guid == formGuid ).Fields.FirstOrDefault( a => a.Guid == formFieldGuid );
@@ -2097,8 +2103,13 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
                 {
                     var opportunity = opportunityService
                         .Queryable()
-                        .Where( o => o.Id == opportunityId )
+                        .Where( o => o.Id == opportunityId && o.IsActive )
                         .FirstOrDefault();
+
+                    if ( opportunity == null )
+                    {
+                        continue;
+                    }
 
                     int defaultStatusId = opportunity.ConnectionType.ConnectionStatuses
                         .Where( s => s.IsDefault )
@@ -2148,12 +2159,16 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
                 }
             }
 
-            var urlConnectionRequestId = PageParameter( "ConnectionRequestId" ).AsIntegerOrNull();
-            if ( urlConnectionRequestId.HasValue && !connectionRequestId.HasValue )
-            {
-                var request = new ConnectionRequestService( rockContext ).Get( urlConnectionRequestId.Value );
+            // Plain integer Ids are only accepted when the site allows predictable Ids; IdKeys and Guids always work.
+            var allowIntegerId = !PageCache.Layout.Site.DisablePredictableIds;
 
-                if ( request != null )
+            var urlConnectionRequestKey = PageParameter( "ConnectionRequestId" );
+            if ( urlConnectionRequestKey.IsNotNullOrWhiteSpace() && !connectionRequestId.HasValue )
+            {
+                var request = new ConnectionRequestService( rockContext ).Get( urlConnectionRequestKey, allowIntegerId );
+
+                // Only use a connection request that belongs to the person the form was completed for.
+                if ( request != null && request.PersonAlias != null && request.PersonAlias.PersonId == person.Id )
                 {
                     connectionRequestId = request.Id;
                 }
@@ -2185,10 +2200,10 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
 
                 if ( group == null && GetAttributeValue( "EnablePassingGroupId" ).AsBoolean() )
                 {
-                    int? groupId = PageParameter( "GroupId" ).AsIntegerOrNull();
-                    if ( groupId.HasValue )
+                    var groupKey = PageParameter( "GroupId" );
+                    if ( groupKey.IsNotNullOrWhiteSpace() )
                     {
-                        group = groupService.Get( groupId.Value );
+                        group = groupService.Get( groupKey, allowIntegerId );
                     }
                 }
 
@@ -2196,7 +2211,13 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
                 {
                     var groupTypeGuids = this.GetAttributeValue( "AllowedGroupTypes" ).SplitDelimitedValues().AsGuidList();
 
-                    if ( groupIsFromQryString && groupTypeGuids.Any() && !groupTypeGuids.Contains( group.GroupType.Guid ) )
+                    // A group passed in the URL must be an active, non-security-role group of an allowed type.
+                    var isQueryStringGroupAllowed = group.IsActive
+                        && !group.IsArchived
+                        && !group.IsSecurityRoleOrSecurityGroupType()
+                        && ( !groupTypeGuids.Any() || groupTypeGuids.Contains( group.GroupType.Guid ) );
+
+                    if ( groupIsFromQryString && !isQueryStringGroupAllowed )
                     {
                         group = null;
                     }
@@ -2205,7 +2226,7 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
                         defaultGroupRole = group.GroupType.DefaultGroupRole;
                     }
 
-                    if ( group != null )
+                    if ( group != null && defaultGroupRole != null )
                     {
                         if ( !group.Members
                             .Any( m =>
@@ -2218,11 +2239,16 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
                             groupMember.GroupRoleId = defaultGroupRole.Id;
                             groupMember.GroupMemberStatus = ( GroupMemberStatus ) GetAttributeValue( "GroupMemberStatus" ).AsInteger();
                             groupMember.GroupId = group.Id;
-                            groupMemberService.Add( groupMember );
-                            rockContext.SaveChanges();
 
-                            // get id for workflow
-                            groupMemberId = groupMember.Id;
+                            // Skip the group (e.g. full or requirements not met) rather than failing the whole form.
+                            if ( groupMember.IsValidGroupMember( rockContext ) )
+                            {
+                                groupMemberService.Add( groupMember );
+                                rockContext.SaveChanges();
+
+                                // get id for workflow
+                                groupMemberId = groupMember.Id;
+                            }
                         }
                         else
                         {
@@ -2294,6 +2320,58 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Determines whether the current person may view and complete the form for the specified person.
+        /// The current person may always act for themselves. In 'Family Members' mode they must be an
+        /// adult in a family shared with the person. In 'Anyone' mode that also applies, or they must
+        /// have Edit permission on the person. Anonymous visitors may never act for someone else.
+        /// </summary>
+        /// <param name="targetPerson">The person the form would be completed for.</param>
+        /// <param name="personMode">The block's Person Mode setting.</param>
+        /// <returns><c>true</c> if the current person may act for the target person; otherwise, <c>false</c>.</returns>
+        private bool CanCurrentPersonActFor( Person targetPerson, string personMode )
+        {
+            if ( CurrentPerson == null || targetPerson == null )
+            {
+                return false;
+            }
+
+            if ( targetPerson.Id == CurrentPerson.Id )
+            {
+                return true;
+            }
+
+            if ( personMode != "Family Members" && personMode != "Anyone" )
+            {
+                return false;
+            }
+
+            var familyGroupType = GroupTypeCache.GetFamilyGroupType();
+            var adultRoleGuid = Rock.SystemGuid.GroupRole.GROUPROLE_FAMILY_MEMBER_ADULT.AsGuid();
+            var adultRoleId = familyGroupType?.Roles.Where( r => r.Guid == adultRoleGuid ).Select( r => ( int? ) r.Id ).FirstOrDefault();
+
+            if ( familyGroupType != null && adultRoleId.HasValue )
+            {
+                var currentPersonId = CurrentPerson.Id;
+                var targetPersonId = targetPerson.Id;
+                var familyGroupTypeId = familyGroupType.Id;
+                var adultGroupRoleId = adultRoleId.Value;
+
+                var isAdultInSharedFamily = new GroupMemberService( new RockContext() ).Queryable()
+                    .Any( gm => gm.PersonId == currentPersonId
+                        && gm.GroupRoleId == adultGroupRoleId
+                        && gm.Group.GroupTypeId == familyGroupTypeId
+                        && gm.Group.Members.Any( m => m.PersonId == targetPersonId && !m.IsArchived ) );
+
+                if ( isAdultInSharedFamily )
+                {
+                    return true;
+                }
+            }
+
+            return personMode == "Anyone" && targetPerson.IsAuthorized( Authorization.EDIT, CurrentPerson );
         }
 
         #endregion View Mode
@@ -2829,6 +2907,11 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
                     ShowMessage( NotificationBoxType.Danger, "Configuration Error", "Unable to determine Signature Template." );
                     return;
                 }
+                if ( _person == null )
+                {
+                    return;
+                }
+
                 var person = new PersonService( rockContext ).Get( _person.Id );
                 if ( person != null )
                 {
@@ -2907,6 +2990,9 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
                         return;
                     }
 
+                    // Tie the file to the template so the template's security applies to the signed document.
+                    pdfFile.ParentEntityTypeId = EntityTypeCache.GetId<SignatureDocumentTemplate>();
+                    pdfFile.ParentEntityId = signatureDocumentTemplate.Id;
                     pdfFile.IsTemporary = false;
                     new BinaryFileService( rockContext ).Add( pdfFile );
                     rockContext.SaveChanges();
