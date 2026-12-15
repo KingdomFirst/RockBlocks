@@ -2211,7 +2211,7 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
                 {
                     var groupTypeGuids = this.GetAttributeValue( "AllowedGroupTypes" ).SplitDelimitedValues().AsGuidList();
 
-                    // A group passed in the URL must be an active, public, non-security-role group of an allowed type.
+                    // A group passed in the URL must be an active, non-security-role group of an allowed type.
                     var isQueryStringGroupAllowed = group.IsActive
                         && !group.IsArchived
                         && !group.IsSecurityRoleOrSecurityGroupType()
