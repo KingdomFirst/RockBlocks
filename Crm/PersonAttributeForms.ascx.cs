@@ -2160,7 +2160,7 @@ namespace RockWeb.Plugins.rocks_kfs.Crm
             }
 
             // Plain integer Ids are only accepted when the site allows predictable Ids; IdKeys and Guids always work.
-            var allowIntegerId = !( PageCache?.Layout?.Site?.DisablePredictableIds ?? false );
+            var allowIntegerId = !PageCache.Layout.Site.DisablePredictableIds;
 
             var urlConnectionRequestKey = PageParameter( "ConnectionRequestId" );
             if ( urlConnectionRequestKey.IsNotNullOrWhiteSpace() && !connectionRequestId.HasValue )
