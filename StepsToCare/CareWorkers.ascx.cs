@@ -1,5 +1,5 @@
 ﻿// <copyright>
-// Copyright 2024 by Kingdom First Solutions
+// Copyright 2026 by Kingdom First Solutions
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -127,6 +127,12 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             gList.Actions.ShowAdd = _canAddEditDelete;
             gList.Actions.AddClick += gList_AddClick;
             gList.IsDeleteEnabled = _canAddEditDelete;
+
+            // Only people with Edit may open a worker for editing.
+            if ( _canAddEditDelete )
+            {
+                gList.RowSelected += gList_Edit;
+            }
         }
 
         /// <summary>
@@ -200,6 +206,12 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// <param name="e">The <see cref="EventArgs"/> instance containing the event data.</param>
         protected void mdAddPerson_SaveClick( object sender, EventArgs e )
         {
+            if ( !_canAddEditDelete )
+            {
+                mdAddPerson.Hide();
+                return;
+            }
+
             if ( !AddWorker( hfCareWorkerId.Value.AsInteger(), ppNewPerson.SelectedValue.Value ) )
             {
                 nbAddPersonExists.Visible = true;
@@ -217,6 +229,12 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// <param name="e">The <see cref="EventArgs"/> instance containing the event data.</param>
         protected void mdAddPerson_SaveThenAddClick( object sender, EventArgs e )
         {
+            if ( !_canAddEditDelete )
+            {
+                mdAddPerson.Hide();
+                return;
+            }
+
             if ( !AddWorker( hfCareWorkerId.Value.AsInteger(), ppNewPerson.SelectedValue.Value ) )
             {
                 nbAddPersonExists.Visible = true;
@@ -375,6 +393,11 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// <exception cref="System.NotImplementedException"></exception>
         protected void gList_AddClick( object sender, EventArgs e )
         {
+            if ( !_canAddEditDelete )
+            {
+                return;
+            }
+
             ShowDetail( 0 );
             nbAddPersonExists.Visible = false;
             mdAddPerson.Title = "Add Worker";
@@ -388,6 +411,11 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// <param name="e">The <see cref="RowEventArgs" /> instance containing the event data.</param>
         protected void gList_Edit( object sender, RowEventArgs e )
         {
+            if ( !_canAddEditDelete )
+            {
+                return;
+            }
+
             ShowDetail( e.RowKeyId );
             nbAddPersonExists.Visible = false;
             mdAddPerson.Title = "Edit Worker";
@@ -401,6 +429,12 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// <param name="e">The <see cref="RowEventArgs"/> instance containing the event data.</param>
         protected void gList_Delete( object sender, RowEventArgs e )
         {
+            if ( !_canAddEditDelete )
+            {
+                BindGrid();
+                return;
+            }
+
             var rockContext = new RockContext();
             CareWorkerService service = new CareWorkerService( rockContext );
             CareWorker careWorker = service.Get( e.RowKeyId );
@@ -602,7 +636,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// </summary>
         private bool AddWorker( int careWorkerId, int personId )
         {
-            if ( Page.IsValid )
+            if ( Page.IsValid && IsUserAuthorized( Authorization.EDIT ) )
             {
                 RockContext rockContext = new RockContext();
                 CareWorkerService careWorkerService = new CareWorkerService( rockContext );

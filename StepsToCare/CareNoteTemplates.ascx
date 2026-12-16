@@ -19,7 +19,7 @@
             </div>
             <div class="panel-body">
                 <div class="grid grid-panel">
-                    <Rock:Grid ID="gList" runat="server" DisplayType="Full" AllowSorting="false" OnRowDataBound="gList_RowDataBound" OnRowSelected="gList_Edit" OnGridReorder="gList_GridReorder" ExportSource="DataSource">
+                    <Rock:Grid ID="gList" runat="server" DisplayType="Full" AllowSorting="false" OnRowDataBound="gList_RowDataBound" ExportSource="DataSource">
                         <Columns>
                             <Rock:ReorderField></Rock:ReorderField>
                             <Rock:RockTemplateField SortExpression="" HeaderText="Icon" ItemStyle-CssClass="text-center fa-lg" HeaderStyle-CssClass="text-center">
@@ -43,6 +43,7 @@
                 <div class="row">
                     <div class="col-md-4">
                         <Rock:RockTextBox ID="tbIcon" runat="server" Label="Icon"></Rock:RockTextBox>
+                        <asp:RegularExpressionValidator ID="revIcon" runat="server" ControlToValidate="tbIcon" ValidationGroup="AddNoteTemplate" Display="None" ValidationExpression="^[a-zA-Z0-9 _-]*$" ErrorMessage="Icon may only contain letters, numbers, spaces, hyphens and underscores (for example: fa fa-comment)." />
                     </div>
                     <div class="col-md-4">
                         <Rock:RockTextBox ID="tbNote" runat="server" Label="Note"></Rock:RockTextBox>

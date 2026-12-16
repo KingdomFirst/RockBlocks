@@ -1,5 +1,5 @@
 ﻿// <copyright>
-// Copyright 2024 by Kingdom First Solutions
+// Copyright 2026 by Kingdom First Solutions
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -410,7 +410,6 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         {
             public const string QuickNote = "QuickNote";
             public const string CareNeed = "CareNeed";
-            public const string NoConfirm = "NoConfirm";
         }
 
         #endregion Keys
@@ -426,8 +425,8 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 </div>";
 
         private const string QuickNoteStatusTemplateDefaultValue = @"<div class=""pull-right""><span class=""label mr-2"" style=""background-color: {{ CareNeed.Category | Attribute:'Color' }}"">{{ CareNeed.Category.Value }}</span><span class=""{{ CareNeed.Status | Attribute:'CssClass' }}"">{{ CareNeed.Status.Value }}</span></div>
-<h4 class=""mt-0"">{{ CareNeed.DateEntered }} - {{ CareNeed.PersonAlias.Person.FullName }}</h4>
-<p>{{ CareNeed.Details }}</p>
+<h4 class=""mt-0"">{{ CareNeed.DateEntered }} - {{ CareNeed.PersonAlias.Person.FullName | Escape }}</h4>
+<p>{{ CareNeed.Details | Escape }}</p>
 
 {% assign currentNow = 'Now' | Date %}
 {% assign hourDifference = CareNeed.CreatedDateTime | DateDiff:currentNow,'h' %}
@@ -456,21 +455,21 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             {% endfor %}
             {% assign recurringTemplateNotesSize = recurringTemplateNotes | Size %}{% assign defaultCreatedDate = CareNeed.CreatedDateTime | AsString %}
             {% assign noteHoursCompare = templateNotes[0].CreatedDateTime | Default:defaultCreatedDate | DateDiff:currentNow,'h' %}
-            {% capture labelText %}{{ template.NoteTemplate.Note }}: {{ template.MinimumCareTouches | Minus:recurringTemplateNotesSize }} of {{ template.MinimumCareTouches }} due by {{ templateNotes[0].CreatedDateTime | Default:defaultCreatedDate | DateAdd:template.MinimumCareTouchHours,'h' | Date:'sd'  }}{% endcapture %}
+            {% capture labelText %}{{ template.NoteTemplate.Note | Escape }}: {{ template.MinimumCareTouches | Minus:recurringTemplateNotesSize }} of {{ template.MinimumCareTouches }} due by {{ templateNotes[0].CreatedDateTime | Default:defaultCreatedDate | DateAdd:template.MinimumCareTouchHours,'h' | Date:'sd'  }}{% endcapture %}
             {% if recurringTemplateNotesSize < template.MinimumCareTouches and noteHoursCompare >= template.MinimumCareTouchHours %}
-                {% capture labelText %}{{ template.NoteTemplate.Note }}: {{ template.MinimumCareTouches | Minus:recurringTemplateNotesSize }} of {{ template.MinimumCareTouches }} overdue since {{ templateNotes[0].CreatedDateTime | Default:defaultCreatedDate | DateAdd:template.MinimumCareTouchHours,'h' | Date:'sd'  }}{% endcapture %}
+                {% capture labelText %}{{ template.NoteTemplate.Note | Escape }}: {{ template.MinimumCareTouches | Minus:recurringTemplateNotesSize }} of {{ template.MinimumCareTouches }} overdue since {{ templateNotes[0].CreatedDateTime | Default:defaultCreatedDate | DateAdd:template.MinimumCareTouchHours,'h' | Date:'sd'  }}{% endcapture %}
                 {% assign labelStatus = ""label label-danger label-recurring"" %}
             {% elseif recurringTemplateNotesSize >= template.MinimumCareTouches %}
-                {% capture labelText %}{{ template.NoteTemplate.Note }}: {{ recurringTemplateNotesSize }} of {{ template.MinimumCareTouches }}{% endcapture %}
+                {% capture labelText %}{{ template.NoteTemplate.Note | Escape }}: {{ recurringTemplateNotesSize }} of {{ template.MinimumCareTouches }}{% endcapture %}
                  {% assign labelStatus = ""label label-success label-recurring"" %}
             {% endif %}
         {% else %}
-            {% capture labelText %}{{ template.NoteTemplate.Note }}: {{ template.MinimumCareTouches | Minus:templateNotesSize }} of {{ template.MinimumCareTouches }} due by {{ CareNeed.CreatedDateTime | DateAdd:template.MinimumCareTouchHours,'h' | Date:'sd' }}{% endcapture %}
+            {% capture labelText %}{{ template.NoteTemplate.Note | Escape }}: {{ template.MinimumCareTouches | Minus:templateNotesSize }} of {{ template.MinimumCareTouches }} due by {{ CareNeed.CreatedDateTime | DateAdd:template.MinimumCareTouchHours,'h' | Date:'sd' }}{% endcapture %}
             {% if templateNotesSize < template.MinimumCareTouches and hourDifference >= template.MinimumCareTouchHours %}
-                {% capture labelText %}{{ template.NoteTemplate.Note }}: {{ template.MinimumCareTouches | Minus:templateNotesSize }} of {{ template.MinimumCareTouches }} overdue since {{ CareNeed.CreatedDateTime | DateAdd:template.MinimumCareTouchHours,'h' | Date:'sd' }}{% endcapture %}
+                {% capture labelText %}{{ template.NoteTemplate.Note | Escape }}: {{ template.MinimumCareTouches | Minus:templateNotesSize }} of {{ template.MinimumCareTouches }} overdue since {{ CareNeed.CreatedDateTime | DateAdd:template.MinimumCareTouchHours,'h' | Date:'sd' }}{% endcapture %}
                 {% assign labelStatus = ""label label-danger"" %}
             {% elseif templateNotesSize >= template.MinimumCareTouches %}
-                {% capture labelText %}{{ template.NoteTemplate.Note }}: {{ templateNotesSize }} of {{ template.MinimumCareTouches }}{% endcapture %}
+                {% capture labelText %}{{ template.NoteTemplate.Note | Escape }}: {{ templateNotesSize }} of {{ template.MinimumCareTouches }}{% endcapture %}
                 {% assign labelStatus = ""label label-success"" %}
             {% endif %}
         {% endif %}
@@ -669,11 +668,15 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             {
                 using ( var rockContext = new RockContext() )
                 {
-                    var careNeed = new CareNeedService( rockContext ).Get( hfCareNeedId.Value.AsInteger() );
+                    var careNeed = GetAuthorizedCareNeed( hfCareNeedId.Value.AsInteger(), rockContext );
 
                     if ( careNeed != null )
                     {
                         SetupNoteTimeline( careNeed );
+                    }
+                    else
+                    {
+                        hfCareNeedId.Value = string.Empty;
                     }
                 }
             }
@@ -699,7 +702,12 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                 .ThenBy( a => a.Order )
                 .ThenBy( a => a.Name ) )
             {
-                AvailableAttributes.Add( AttributeCache.Get( attributeModel ) );
+                // Respect attribute security: only show columns and filters for attributes the current person may view.
+                var attribute = AttributeCache.Get( attributeModel );
+                if ( attribute != null && attribute.IsAuthorized( Authorization.VIEW, CurrentPerson ) )
+                {
+                    AvailableAttributes.Add( attribute );
+                }
             }
         }
 
@@ -1054,8 +1062,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                     var hasParentNeed = false;
                     if ( careNeed.ChildNeeds != null &&
                             (
-                                ( careNeed.ChildNeeds.Any( cn => !cn.AssignedPersons.Any( ap => ap.PersonAliasId == CurrentPersonAliasId ) ) && _canViewAll ) ||
-                                ( careNeed.ChildNeeds.Any( cn => cn.AssignedPersons.Any( ap => ap.PersonAliasId == CurrentPersonAliasId ) ) && !_canViewAll )
+                                ( careNeed.ChildNeeds.Any( cn => IsChildNeedListed( cn ) ) )
                             )
                        )
                     {
@@ -1339,11 +1346,11 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                                     <span style='color:{randomColor.BackgroundColor};' class='assessment-caretouch'>
                                         <span class='fa-stack'>
                                             <i class='fa fa-circle fa-stack-2x'></i>
-                                            <i class='{template.NoteTemplate.Icon} fa-stack-1x' style='color:{randomColor.ForegroundColor};'></i>
+                                            <i class='{template.NoteTemplate.Icon.EncodeHtml()} fa-stack-1x' style='color:{randomColor.ForegroundColor};'></i>
                                         </span>
                                     </span>
                                     <span class='assessment-tooltip-value'>
-                                        <span class='assessment-name'>{template.NoteTemplate.Note} Touches Needed</span>
+                                        <span class='assessment-name'>{template.NoteTemplate.Note.EncodeHtml()} Touches Needed</span>
                                         <span class='assessment-summary'>{touchTooltipTemplate.ResolveMergeFields( mergeFields )}</span>
                                     </span>
                                 </div>";
@@ -1369,7 +1376,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                         }
                         if ( careNeedFlagStrTooltip.IsNotNullOrWhiteSpace() )
                         {
-                            careNeedFlagStr = $"<i class=\"fas fa-flag text-danger mx-2\" data-toggle=\"tooltip\" data-html=\"true\" data-original-title=\"{careNeedFlagStrTooltip.Replace( "\"", "&quot;" )}\"></i>";
+                            careNeedFlagStr = $"<i class=\"fas fa-flag text-danger mx-2\" data-toggle=\"tooltip\" data-html=\"true\" data-original-title=\"{careNeedFlagStrTooltip.EncodeHtml()}\"></i>";
                         }
                         if ( hasChildNeeds )
                         {
@@ -1383,7 +1390,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                             }
                             else
                             {
-                                parentNeedStr = string.Format( "<i class=\"fas fa-child mx-2\" data-toggle=\"tooltip\" title=\"Has a Parent Need: {0} - {1}\"></i>", careNeed.ParentNeed.Details.StripHtml().Truncate( 30 ), careNeed.ParentNeed.PersonAlias.Person.FullName );
+                                parentNeedStr = string.Format( "<i class=\"fas fa-child mx-2\" data-toggle=\"tooltip\" title=\"Has a Parent Need: {0} - {1}\"></i>", careNeed.ParentNeed.Details.StripHtml().Truncate( 30 ).EncodeHtml(), careNeed.ParentNeed.PersonAlias.Person.FullName.EncodeHtml() );
                             }
                         }
                         if ( TargetPerson != null )
@@ -1392,7 +1399,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                         }
                         if ( careNeed.PersonAlias != null )
                         {
-                            lName.Text = string.Format( "{3} {4} <a href=\"{0}\" class=\"js-person-popover-stepstocare\" personid=\"{5}\">{1}</a> {2}", ResolveUrl( string.Format( "~/Person/{0}", careNeed.PersonAlias.PersonId ) ), careNeed.PersonAlias.Person.FullName ?? string.Empty, careNeedFlagStr, childNeedStr, parentNeedStr, careNeed.PersonAlias.PersonId );
+                            lName.Text = string.Format( "{3} {4} <a href=\"{0}\" class=\"js-person-popover-stepstocare\" personid=\"{5}\">{1}</a> {2}", ResolveUrl( string.Format( "~/Person/{0}", careNeed.PersonAlias.PersonId ) ), ( careNeed.PersonAlias.Person.FullName ?? string.Empty ).EncodeHtml(), careNeedFlagStr, childNeedStr, parentNeedStr, careNeed.PersonAlias.PersonId );
                         }
                     }
 
@@ -1420,6 +1427,16 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         {
             var id = e.CommandArgument.ToString().AsInteger();
             var changes = new History.HistoryChangeList();
+
+            using ( var rockContext = new RockContext() )
+            {
+                if ( GetAuthorizedCareNeed( id, rockContext ) == null )
+                {
+                    BindGrid();
+                    return;
+                }
+            }
+
             switch ( e.CommandName )
             {
                 case "complete":
@@ -1435,7 +1452,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                         if ( completeChildNeeds && careNeed.ChildNeeds.Any() )
                         {
-                            foreach ( var childneed in careNeed.ChildNeeds )
+                            foreach ( var childneed in careNeed.ChildNeeds.Where( CanAccessCareNeed ).ToList() )
                             {
                                 var childNeedChanges = new History.HistoryChangeList();
                                 History.EvaluateChange( changes, "Child Need Status", childneed.StatusValueId, completeValue, completeValue.Id );
@@ -1479,7 +1496,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                         if ( completeChildNeeds && careNeed.ChildNeeds.Any() )
                         {
-                            foreach ( var childneed in careNeed.ChildNeeds )
+                            foreach ( var childneed in careNeed.ChildNeeds.Where( CanAccessCareNeed ).ToList() )
                             {
                                 createNote( rockContext, childneed.Id, "Marked Complete from Parent Need" );
                             }
@@ -1723,8 +1740,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             {
                 var opportunityService = new ConnectionOpportunityService( rockContext );
                 var connectionRequestService = new ConnectionRequestService( rockContext );
-                var careNeedService = new CareNeedService( rockContext );
-                var careNeed = careNeedService.Get( hfConnectionCareNeedId.ValueAsInt() );
+                var careNeed = GetAuthorizedCareNeed( hfConnectionCareNeedId.ValueAsInt(), rockContext );
 
                 if ( careNeed != null && careNeed.Id > 0 )
                 {
@@ -1752,8 +1768,8 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                                     .Select( s => s.Id )
                                     .FirstOrDefault();
 
-                                // If opportunity is valid and has a default status
-                                if ( opportunity != null && defaultStatusId > 0 )
+                                // If opportunity is valid, the current person may view it, and it has a default status
+                                if ( opportunity != null && opportunity.IsAuthorized( Authorization.VIEW, CurrentPerson ) && defaultStatusId > 0 )
                                 {
                                     // Now we create the connection request
                                     var connectionRequest = new ConnectionRequest();
@@ -1805,10 +1821,10 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                         LoadOpportunities();
 
                         StringBuilder sb = new StringBuilder();
-                        sb.AppendLine( String.Format( "{0}'s connection requests have been entered for the following opportunities:\n<ul>", person.FullName ) );
+                        sb.AppendLine( String.Format( "{0}'s connection requests have been entered for the following opportunities:\n<ul>", person.FullName.EncodeHtml() ) );
                         foreach ( var name in opportunityNames )
                         {
-                            sb.AppendLine( String.Format( "<li> {0}</li>", name ) );
+                            sb.AppendLine( String.Format( "<li> {0}</li>", name.EncodeHtml() ) );
                         }
                         sb.AppendLine( "</ul>" );
 
@@ -1848,9 +1864,9 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             var connectionType = e.Item.DataItem as ConnectionType;
             if ( cblOpportunities != null && lConnectionTypeName != null && connectionType != null )
             {
-                lConnectionTypeName.Text = String.Format( "<h4 class='block-title'>{0}</h4>", connectionType.Name );
+                lConnectionTypeName.Text = String.Format( "<h4 class='block-title'>{0}</h4>", connectionType.Name.EncodeHtml() );
 
-                cblOpportunities.DataSource = connectionType.ConnectionOpportunities.Where( c => c.IsActive ).OrderBy( c => c.Name );
+                cblOpportunities.DataSource = connectionType.ConnectionOpportunities.Where( c => c.IsActive && c.IsAuthorized( Authorization.VIEW, CurrentPerson ) ).OrderBy( c => c.Name );
                 cblOpportunities.DataBind();
             }
         }
@@ -1867,6 +1883,12 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                 LinkButtonField field = sender as LinkButtonField;
                 var fieldId = field.ID.Replace( "btn_", "" );
                 var autoSaveQuickNote = GetAttributeValue( AttributeKey.QuickNoteAutoSave ).AsBoolean();
+
+                if ( GetAuthorizedCareNeed( e.RowKeyId, rockContext ) == null )
+                {
+                    BindGrid();
+                    return;
+                }
 
                 if ( autoSaveQuickNote )
                 {
@@ -1911,6 +1933,12 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         {
             using ( var rockContext = new RockContext() )
             {
+                if ( GetAuthorizedCareNeed( e.RowKeyId, rockContext ) == null )
+                {
+                    hfCareNeedId.Value = string.Empty;
+                    return;
+                }
+
                 string messages = string.Empty;
                 hfCareNeedId.Value = e.RowKeyId.ToString();
 
@@ -2089,6 +2117,11 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             using ( var rockContext = new RockContext() )
             {
                 var noteTemplate = new NoteTemplateService( rockContext ).Get( hfQuickNote_NoteId.ValueAsInt() );
+                if ( noteTemplate == null || GetAuthorizedCareNeed( hfQuickNote_CareNeedId.ValueAsInt(), rockContext ) == null )
+                {
+                    mdConfirmNote.Hide();
+                    return;
+                }
 
                 var noteCreated = createNote( rockContext, hfQuickNote_CareNeedId.ValueAsInt(), noteTemplate.Note, true, noteTemplate, true );
                 if ( noteCreated )
@@ -2141,6 +2174,13 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                 var noteTemplate = new NoteTemplateService( rockContext ).Get( rrblQuickNotes.SelectedValueAsInt() ?? 0 );
                 var closeDialogOnSave = GetAttributeValue( AttributeKey.CloseDialogOnSave ).AsBoolean();
                 var careNeedId = hfCareNeedId.ValueAsInt();
+
+                if ( noteTemplate == null || GetAuthorizedCareNeed( careNeedId, rockContext ) == null )
+                {
+                    hfCareNeedId.Value = string.Empty;
+                    mdMakeNote.Hide();
+                    return;
+                }
 
                 var noteCreated = createNote( rockContext, careNeedId, $"{noteTemplate.Note}{( rtbNote.Text.IsNotNullOrWhiteSpace() ? ":" : "" )} {rtbNote.Text}", closeDialogOnSave, noteTemplate, true, cbAlert.Checked, cbPrivate.Checked );
                 if ( noteCreated )
@@ -2202,7 +2242,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                 tbFollowUpFirstName.Text = rFollowUpFilter.GetFilterPreference( UserPreferenceKey.FirstNameFollowUp );
                 tbFollowUpLastName.Text = rFollowUpFilter.GetFilterPreference( UserPreferenceKey.LastNameFollowUp );
 
-                var listData = new CareNeedService( rockContext ).Queryable( "PersonAlias,PersonAlias.Person" )
+                var listData = VisibleCareNeedsQuery( new CareNeedService( rockContext ).Queryable( "PersonAlias,PersonAlias.Person" ) )
                     .Where( cn => cn.SubmitterAliasId != null )
                     .Select( cn => cn.SubmitterPersonAlias.Person )
                     .Distinct()
@@ -2424,7 +2464,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                         {
                             var btnNoteTemplate = new LinkButtonField();
                             btnNoteTemplate.ID = btnId;
-                            btnNoteTemplate.Text = string.Format( "<i class='{0}'></i>", template.Icon );
+                            btnNoteTemplate.Text = string.Format( "<i class='{0}'></i>", template.Icon.EncodeHtml() );
                             btnNoteTemplate.ToolTip = template.Note;
                             btnNoteTemplate.Click += btnNoteTemplate_Click;
                             if ( firstCol )
@@ -2438,7 +2478,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                             gList.Columns.Add( btnNoteTemplate );
                             gFollowUp.Columns.Add( btnNoteTemplate );
 
-                            rrblQuickNotes.Items.Add( new ListItem( $"<i class='{template.Icon}'></i> {template.Note}", template.Id.ToString() ) );
+                            rrblQuickNotes.Items.Add( new ListItem( $"<i class='{template.Icon.EncodeHtml()}'></i> {template.Note.EncodeHtml()}", template.Id.ToString() ) );
                         }
                     }
                     rrblQuickNotes.Items.Add( new ListItem( "<i class='fa fa-question'></i> Other", "-1" ) );
@@ -2498,9 +2538,17 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             {
                 var noteQry = noteService.GetByNoteTypeId( _careNeedNoteTypes.Any() ? _careNeedNoteTypes.FirstOrDefault().Id : 0 ).AsNoTracking();
 
+                // Only count the care needs (and their touches) the current person may see.
+                var visibleQry = VisibleCareNeedsQuery( qry );
+                if ( !( _canViewAll && _canViewCareWorker ) )
+                {
+                    var visibleCareNeedIds = visibleQry.Select( cn => ( int? ) cn.Id );
+                    noteQry = noteQry.Where( n => visibleCareNeedIds.Contains( n.EntityId ) );
+                }
+
                 var outstandingCareStatuses = GetAttributeValues( AttributeKey.OutstandingCareNeedsStatuses );
-                var totalCareNeeds = qry.Count();
-                var outstandingCareNeeds = qry.Count( cn => outstandingCareStatuses.Contains( cn.Status.Guid.ToString() ) );
+                var totalCareNeeds = visibleQry.Count();
+                var outstandingCareNeeds = visibleQry.Count( cn => outstandingCareStatuses.Contains( cn.Status.Guid.ToString() ) );
 
                 var currentDateTime = RockDateTime.Now;
                 var last7Days = currentDateTime.AddDays( -7 );
@@ -2892,6 +2940,77 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             return qry;
         }
 
+        /// <summary>
+        /// Limits the query to the care needs the current person may see (assigned to the need or its parent, or View All
+        /// plus Care Workers for Workers Only needs). Used for the dashboard totals and filter lists.
+        /// </summary>
+        /// <param name="qry">The care need query.</param>
+        /// <returns>The filtered query.</returns>
+        private IQueryable<CareNeed> VisibleCareNeedsQuery( IQueryable<CareNeed> qry )
+        {
+            if ( _canViewAll && _canViewCareWorker )
+            {
+                return qry;
+            }
+
+            // Workers Only needs always need the Care Workers action, even for assigned workers (as in PermissionFilterQuery).
+            if ( !_canViewCareWorker )
+            {
+                qry = qry.Where( cn => !cn.WorkersOnly );
+            }
+
+            if ( _canViewAll )
+            {
+                return qry;
+            }
+
+            var currentPersonId = CurrentPersonId ?? 0;
+            return qry.Where( cn => cn.AssignedPersons.Any( ap => ap.PersonAlias.PersonId == currentPersonId )
+                || ( cn.ParentNeedId.HasValue && cn.ParentNeed.AssignedPersons.Any( ap => ap.PersonAlias.PersonId == currentPersonId ) ) );
+        }
+
+        /// <summary>
+        /// Whether the current person may view and act on the care need. Used for every care need Id that comes from the
+        /// query string or a posted hidden field, which are not limited to the needs shown in the grid.
+        /// </summary>
+        /// <param name="careNeed">The care need.</param>
+        /// <returns><c>true</c> if the current person may access the need.</returns>
+        private bool CanAccessCareNeed( CareNeed careNeed )
+        {
+            return CareUtilities.CanViewCareNeed( careNeed, CurrentPerson, _canViewAll, _canViewCareWorker );
+        }
+
+        /// <summary>
+        /// Loads the care need with the specified Id if the current person may access it.
+        /// </summary>
+        /// <param name="careNeedId">The care need identifier.</param>
+        /// <param name="rockContext">The rock context.</param>
+        /// <returns>The care need, or <c>null</c> if it does not exist or the current person may not access it.</returns>
+        private CareNeed GetAuthorizedCareNeed( int careNeedId, RockContext rockContext )
+        {
+            var careNeed = new CareNeedService( rockContext ).Get( careNeedId );
+            return CanAccessCareNeed( careNeed ) ? careNeed : null;
+        }
+
+        /// <summary>
+        /// Whether a child need is listed under its parent on the grid. View All users see the children they are not
+        /// assigned to (the others are listed on their own); everyone else sees the children assigned to them. Workers Only
+        /// children also need the Care Workers action, the same rule as <see cref="PermissionFilterQuery"/> and
+        /// <see cref="CareUtilities.CanViewCareNeed(CareNeed, Person, bool, bool)"/>, so every listed child can be acted on.
+        /// </summary>
+        /// <param name="childNeed">The child need.</param>
+        /// <returns><c>true</c> if the child need is listed under its parent.</returns>
+        private bool IsChildNeedListed( CareNeed childNeed )
+        {
+            if ( childNeed.WorkersOnly && !_canViewCareWorker )
+            {
+                return false;
+            }
+
+            var isAssigned = childNeed.AssignedPersons.Any( ap => ap.PersonAliasId == CurrentPersonAliasId );
+            return _canViewAll ? !isAssigned : isAssigned;
+        }
+
         private void AddChildNeedsToList( List<CareNeed> list )
         {
             var _savedChildNeeds = new Dictionary<CareNeed, IEnumerable<CareNeed>>();
@@ -2899,14 +3018,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             {
                 if ( li.ChildNeeds != null && li.ChildNeeds.Any() )
                 {
-                    if ( _canViewAll )
-                    {
-                        _savedChildNeeds.Add( li, li.ChildNeeds.Where( cn => !cn.AssignedPersons.Any( ap => ap.PersonAliasId == CurrentPersonAliasId ) ) );
-                    }
-                    else
-                    {
-                        _savedChildNeeds.Add( li, li.ChildNeeds.Where( cn => cn.AssignedPersons.Any( ap => ap.PersonAliasId == CurrentPersonAliasId ) ) );
-                    }
+                    _savedChildNeeds.Add( li, li.ChildNeeds.Where( cn => IsChildNeedListed( cn ) ).ToList() );
                 }
             }
             foreach ( var di in _savedChildNeeds )
@@ -3054,7 +3166,9 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         private void LoadOpportunities()
         {
             var typeFilter = GetAttributeValue( AttributeKey.IncludeConnectionTypes ).SplitDelimitedValues().AsGuidList();
-            rptConnnectionTypes.DataSource = new ConnectionTypeService( new RockContext() ).Queryable().Where( t => !typeFilter.Any() || typeFilter.Contains( t.Guid ) ).ToList();
+            rptConnnectionTypes.DataSource = new ConnectionTypeService( new RockContext() ).Queryable().Where( t => !typeFilter.Any() || typeFilter.Contains( t.Guid ) ).ToList()
+                .Where( t => t.IsAuthorized( Authorization.VIEW, CurrentPerson ) )
+                .ToList();
             rptConnnectionTypes.DataBind();
         }
 
@@ -3108,40 +3222,20 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         {
             var quickNoteId = PageParameter( PageParameterKey.QuickNote ).AsIntegerOrNull();
             var careNeedId = PageParameter( PageParameterKey.CareNeed ).AsIntegerOrNull();
-            var noConfirm = PageParameter( PageParameterKey.NoConfirm ).AsBooleanOrNull();
-            var shouldSnoozeNeed = GetAttributeValue( AttributeKey.MoveNeedToSnoozed ).AsBoolean();
-
             if ( quickNoteId.HasValue && careNeedId.HasValue )
             {
                 using ( var rockContext = new RockContext() )
                 {
                     var noteTemplate = new NoteTemplateService( rockContext ).Get( quickNoteId.Value );
-                    var careNeed = new CareNeedService( rockContext ).Get( careNeedId.Value );
+                    var careNeed = GetAuthorizedCareNeed( careNeedId.Value, rockContext );
                     if ( noteTemplate != null && careNeed != null )
                     {
-                        if ( noConfirm.HasValue && noConfirm.Value )
-                        {
-                            var noteCreated = createNote( rockContext, careNeedId.Value, noteTemplate.Note, true, noteTemplate, true );
-                            if ( noteCreated )
-                            {
-                                if ( shouldSnoozeNeed )
-                                {
-                                    if ( careNeed.CustomFollowUp )
-                                    {
-                                        SnoozeNeed( careNeedId.Value );
-                                    }
-                                }
-                                BindGrid();
-                            }
-                        }
-                        else
-                        {
-                            hfQuickNote_CareNeedId.SetValue( careNeedId.Value );
-                            hfQuickNote_NoteId.SetValue( noteTemplate.Id );
-                            lQuickNote.Text = noteTemplate.Note;
-                            lCareNeedId.Text = careNeedId.ToString();
-                            mdConfirmNote.Show();
-                        }
+                        // A GET request never writes: the NoConfirm parameter is ignored and the note is always confirmed first.
+                        hfQuickNote_CareNeedId.SetValue( careNeedId.Value );
+                        hfQuickNote_NoteId.SetValue( noteTemplate.Id );
+                        lQuickNote.Text = noteTemplate.Note.EncodeHtml();
+                        lCareNeedId.Text = careNeedId.ToString();
+                        mdConfirmNote.Show();
                     }
                     else if ( quickNoteId.Value == -1 && careNeed != null )
                     {
@@ -3158,8 +3252,12 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             using ( var rockContext = new RockContext() )
             {
                 var snoozeChildNeeds = GetAttributeValue( AttributeKey.SnoozeChildNeeds ).AsBoolean();
-                var careNeedService = new CareNeedService( rockContext );
-                var careNeed = careNeedService.Get( id );
+                var careNeed = GetAuthorizedCareNeed( id, rockContext );
+                if ( careNeed == null )
+                {
+                    return;
+                }
+
                 var snoozeValue = CareUtilities.DefinedValueFromCache( rocks.kfs.StepsToCare.SystemGuid.DefinedValue.CARE_NEED_STATUS_SNOOZED );
                 if ( careNeed.StatusValueId != snoozeValue.Id && ( !careNeed.RenewMaxCount.HasValue || careNeed.RenewCurrentCount <= careNeed.RenewMaxCount.Value || selectedDateTime != null ) )
                 {
@@ -3178,7 +3276,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                     if ( snoozeChildNeeds && careNeed.ChildNeeds.Any() )
                     {
-                        foreach ( var childneed in careNeed.ChildNeeds )
+                        foreach ( var childneed in careNeed.ChildNeeds.Where( CanAccessCareNeed ).ToList() )
                         {
                             var childNeedChanges = new History.HistoryChangeList();
                             History.EvaluateChange( changes, "Child Need Status", childneed.StatusValueId, snoozeValue, snoozeValue.Id );
@@ -3232,7 +3330,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                     if ( snoozeChildNeeds && careNeed.ChildNeeds.Any() )
                     {
-                        foreach ( var childneed in careNeed.ChildNeeds )
+                        foreach ( var childneed in careNeed.ChildNeeds.Where( CanAccessCareNeed ).ToList() )
                         {
                             createNote( rockContext, childneed.Id, $"Marked {GetAttributeValue( AttributeKey.SnoozeActionText )} from Parent Need" );
                         }
@@ -3243,16 +3341,22 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
         private void SetupNoteDialog( int careNeedId, RockContext rockContext )
         {
-            var careNeed = new CareNeedService( rockContext ).Get( careNeedId );
+            var careNeed = GetAuthorizedCareNeed( careNeedId, rockContext );
 
             if ( careNeed != null )
             {
+                var catTouchTemplates = _touchTemplates.GetValueOrDefault( careNeed.CategoryValueId.Value, new List<TouchTemplate>() );
+                var touchTemplateNoteTexts = catTouchTemplates.Where( t => t.NoteTemplate != null ).Select( t => t.NoteTemplate.Note ).ToList();
+
+                // Notes the current person may not view (such as other people's private notes) are passed as redacted
+                // copies, so the touch counts match the grid flags without exposing their text.
                 var careNeedNotesList = new NoteService( rockContext )
                     .GetByNoteTypeId( _careNeedNoteTypes.Any() ? _careNeedNoteTypes.FirstOrDefault().Id : 0 )
                     .AsNoTracking()
                     .Where( n => n.EntityId == careNeed.Id )
+                    .ToList()
+                    .Select( n => n.IsAuthorized( Authorization.VIEW, CurrentPerson ) ? n : GetRedactedNote( n, touchTemplateNoteTexts ) )
                     .ToList();
-                var catTouchTemplates = _touchTemplates.GetValueOrDefault( careNeed.CategoryValueId.Value, new List<TouchTemplate>() );
 
                 var lavaTemplate = GetAttributeValue( AttributeKey.QuickNoteStatusTemplate );
 
@@ -3268,6 +3372,42 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                 SetupNoteTimeline( careNeed );
             }
+        }
+
+        /*
+            12/9/26 - CLAUDE
+
+            The Quick Note Status template counts touches from CareNeedNotes, while the grid flags
+            (gList_RowDataBound) count every note on the need. Dropping the notes the person may not view made the two
+            disagree, so those notes are passed as copies that keep only what the counts use (author, dates, caption,
+            foreign guid). The text is kept only when it is exactly a touch template's note text, which the person
+            already sees, so the per-template counts by text still match.
+
+            Reason: Keep the Make Note touch counts in line with the grid without exposing private note text.
+        */
+
+        /// <summary>
+        /// Gets a copy of a note the current person may not view, without its text (unless the text is a touch template's
+        /// note text).
+        /// </summary>
+        /// <param name="note">The note.</param>
+        /// <param name="touchTemplateNoteTexts">The note texts of the touch templates.</param>
+        /// <returns>The redacted note.</returns>
+        private static Note GetRedactedNote( Note note, List<string> touchTemplateNoteTexts )
+        {
+            return new Note
+            {
+                Id = note.Id,
+                Guid = note.Guid,
+                NoteTypeId = note.NoteTypeId,
+                EntityId = note.EntityId,
+                Caption = note.Caption,
+                IsPrivateNote = note.IsPrivateNote,
+                ForeignGuid = note.ForeignGuid,
+                CreatedByPersonAliasId = note.CreatedByPersonAliasId,
+                CreatedDateTime = note.CreatedDateTime,
+                Text = note.Text != null && touchTemplateNoteTexts.Contains( note.Text ) ? note.Text : string.Empty
+            };
         }
 
         private AvatarColors GetNoteTemplateColor( NoteTemplate noteTemplate )

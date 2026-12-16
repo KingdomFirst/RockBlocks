@@ -1,5 +1,5 @@
 ﻿// <copyright>
-// Copyright 2024 by Kingdom First Solutions
+// Copyright 2026 by Kingdom First Solutions
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -269,15 +269,27 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             }
         }
 
+        /// <summary>
+        /// Gets the session key for a per-need list, so two needs open in the same browser session do not share
+        /// (and overwrite) each other's assigned workers.
+        /// </summary>
+        /// <param name="name">The list name.</param>
+        /// <returns>The session key for the care need being edited.</returns>
+        private string GetNeedSessionKey( string name )
+        {
+            return string.Format( "{0}_{1}", name, hfCareNeedId.Value.AsInteger() );
+        }
+
         protected List<AssignedPerson> AssignedPersons
         {
             get
             {
-                var persons = Session["AssignedPersons"] as List<AssignedPerson>;
+                var sessionKey = GetNeedSessionKey( "AssignedPersons" );
+                var persons = Session[sessionKey] as List<AssignedPerson>;
                 if ( persons == null )
                 {
                     persons = new List<AssignedPerson>();
-                    Session["AssignedPersons"] = persons;
+                    Session[sessionKey] = persons;
                 }
 
                 return persons;
@@ -285,7 +297,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
             set
             {
-                Session["AssignedPersons"] = value;
+                Session[GetNeedSessionKey( "AssignedPersons" )] = value;
             }
         }
 
@@ -302,11 +314,12 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         {
             get
             {
-                var persons = Session["ManuallyAssignedPersons"] as List<AssignedPerson>;
+                var sessionKey = GetNeedSessionKey( "ManuallyAssignedPersons" );
+                var persons = Session[sessionKey] as List<AssignedPerson>;
                 if ( persons == null )
                 {
                     persons = new List<AssignedPerson>();
-                    Session["ManuallyAssignedPersons"] = persons;
+                    Session[sessionKey] = persons;
                 }
 
                 return persons;
@@ -314,8 +327,69 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
             set
             {
-                Session["ManuallyAssignedPersons"] = value;
+                Session[GetNeedSessionKey( "ManuallyAssignedPersons" )] = value;
             }
+        }
+
+        /// <summary>
+        /// Whether the current person may view (and act on) the care need. New needs are always allowed; existing needs
+        /// follow the Care Dashboard rules (assigned to the need or its parent, or View All plus Care Workers for Workers Only needs).
+        /// </summary>
+        /// <param name="careNeed">The care need.</param>
+        /// <returns><c>true</c> if the current person may access the need.</returns>
+        private bool CanAccessCareNeed( CareNeed careNeed )
+        {
+            if ( careNeed == null || careNeed.Id == 0 )
+            {
+                return true;
+            }
+
+            return CareUtilities.CanViewCareNeed( careNeed, CurrentPerson );
+        }
+
+        /// <summary>
+        /// Whether the current person may save changes to the care need. Existing needs also require Edit on this block.
+        /// </summary>
+        /// <param name="careNeed">The care need.</param>
+        /// <returns><c>true</c> if the current person may save the need.</returns>
+        private bool CanEditCareNeed( CareNeed careNeed )
+        {
+            if ( careNeed == null || careNeed.Id == 0 )
+            {
+                return true;
+            }
+
+            return IsUserAuthorized( Authorization.EDIT ) && CanAccessCareNeed( careNeed );
+        }
+
+        /// <summary>
+        /// Gets the keys of care need attributes the current person may not edit, so no edit control is built for them.
+        /// </summary>
+        /// <param name="careNeed">The care need with attributes loaded.</param>
+        /// <returns>The attribute keys to exclude.</returns>
+        private List<string> GetNonEditableAttributeKeys( CareNeed careNeed )
+        {
+            if ( careNeed?.Attributes == null )
+            {
+                return new List<string>();
+            }
+
+            return careNeed.Attributes.Values
+                .Where( a => !a.IsAuthorized( Authorization.EDIT, CurrentPerson ) )
+                .Select( a => a.Key )
+                .ToList();
+        }
+
+        /// <summary>
+        /// Hides the care need when access is denied. Rock (17.11+) does not give a care need the person may not view
+        /// to the other blocks on the page (such as the Care Notes block) as their context entity.
+        /// </summary>
+        private void ShowAccessDenied()
+        {
+            nbAccessDenied.Visible = true;
+            pnlView.Visible = false;
+            hfCareNeedId.Value = string.Empty;
+            confirmExit.Enabled = false;
         }
 
         #endregion Properties
@@ -352,14 +426,14 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             {
                 var rockContext = new RockContext();
                 CareNeed item = new CareNeedService( rockContext ).Get( hfCareNeedId.ValueAsInt() );
-                if ( item == null )
+                if ( item == null || !CanAccessCareNeed( item ) )
                 {
                     item = GenerateTempNeed( null );
                 }
                 item.LoadAttributes();
 
                 phAttributes.Controls.Clear();
-                Helper.AddEditControls( item, phAttributes, false, BlockValidationGroup, 2 );
+                Helper.AddEditControls( item, phAttributes, false, BlockValidationGroup, GetNonEditableAttributeKeys( item ), false, 2 );
             }
         }
 
@@ -371,7 +445,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         {
             base.OnLoad( e );
 
-            confirmExit.Enabled = true;
+            confirmExit.Enabled = pnlView.Visible;
         }
 
         #endregion Base Control Methods
@@ -424,6 +498,14 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                 if ( !careNeedId.Equals( 0 ) )
                 {
                     careNeed = careNeedService.Get( careNeedId );
+
+                    // Saving an existing need requires Edit on this block and access to the need.
+                    if ( careNeed != null && !CanEditCareNeed( careNeed ) )
+                    {
+                        cvCareNeed.IsValid = false;
+                        cvCareNeed.ErrorMessage = "You are not authorized to edit this care need.";
+                        return;
+                    }
                 }
 
                 if ( careNeed == null )
@@ -1222,7 +1304,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                 careNeed = careNeedService.Get( careNeedId );
             }
 
-            if ( careNeed != null )
+            if ( careNeed != null && CanAccessCareNeed( careNeed ) )
             {
                 if ( careNeed.CustomFollowUp && ( !careNeed.RenewMaxCount.HasValue || careNeed.RenewCurrentCount <= careNeed.RenewMaxCount.Value ) )
                 {
@@ -1253,7 +1335,10 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                 careNeed = careNeedService.Get( careNeedId );
             }
 
-            if ( careNeed != null )
+            // Completing a need requires the Update Status or Complete Needs action, as for the button itself.
+            var canComplete = IsUserAuthorized( SecurityActionKey.UpdateStatus ) || IsUserAuthorized( SecurityActionKey.CompleteNeeds );
+
+            if ( careNeed != null && canComplete && CanAccessCareNeed( careNeed ) )
             {
                 var changes = new History.HistoryChangeList();
                 var completeChildNeeds = GetAttributeValue( AttributeKey.CompleteChildNeeds ).AsBoolean();
@@ -1263,7 +1348,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                 if ( completeChildNeeds && careNeed.ChildNeeds.Any() )
                 {
-                    foreach ( var childneed in careNeed.ChildNeeds )
+                    foreach ( var childneed in careNeed.ChildNeeds.Where( CanAccessCareNeed ).ToList() )
                     {
                         var childNeedChanges = new History.HistoryChangeList();
                         History.EvaluateChange( changes, "Child Need Status", childneed.StatusValueId, completeValue, completeValue.Id );
@@ -1308,7 +1393,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                 if ( completeChildNeeds && careNeed.ChildNeeds.Any() )
                 {
-                    foreach ( var childneed in careNeed.ChildNeeds )
+                    foreach ( var childneed in careNeed.ChildNeeds.Where( CanAccessCareNeed ).ToList() )
                     {
                         createNote( rockContext, childneed.Id, $"Marked \"{GetAttributeValue( AttributeKey.CompleteButtonText )}\" from Parent Need" );
                     }
@@ -1344,16 +1429,19 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
         /// <param name="careNeedId">The care need identifier</param>
         public void ShowDetail( int careNeedId )
         {
-            // Session scoped, so start each need with an empty list. Only runs on a full load, never on the partial
-            // postbacks that re-run auto assignment, so hand picked people survive those.
-            ManuallyAssignedPersons = null;
-
             CareNeed careNeed = null;
             var rockContext = new RockContext();
             CareNeedService careNeedService = new CareNeedService( rockContext );
             if ( !careNeedId.Equals( 0 ) )
             {
                 careNeed = careNeedService.Get( careNeedId );
+
+                if ( careNeed != null && !CanAccessCareNeed( careNeed ) )
+                {
+                    ShowAccessDenied();
+                    return;
+                }
+
                 pdAuditDetails.SetEntity( careNeed, ResolveRockUrl( "~" ) );
             }
 
@@ -1374,6 +1462,13 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                 pdAuditDetails.Visible = false;
             }
             hfCareNeedId.Value = careNeed.Id.ToString();
+
+            // Session scoped per need, so start each need with an empty list. Only runs on a full load, never on the partial
+            // postbacks that re-run auto assignment, so hand picked people survive those.
+            ManuallyAssignedPersons = null;
+
+            // Existing needs can only be saved by people with Edit on this block.
+            lbSave.Visible = CanEditCareNeed( careNeed );
 
             cbIncludeFamily.Visible = GetAttributeValue( AttributeKey.EnableFamilyNeeds ).AsBoolean();
 
@@ -1488,7 +1583,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
             }
 
             careNeed.LoadAttributes();
-            Helper.AddEditControls( careNeed, phAttributes, true, BlockValidationGroup, 2 );
+            Helper.AddEditControls( careNeed, phAttributes, true, BlockValidationGroup, GetNonEditableAttributeKeys( careNeed ), false, 2 );
 
             ppPerson_SelectPerson( null, null );
         }
@@ -1796,7 +1891,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
                 careNeed = careNeedService.Get( careNeedId );
             }
 
-            if ( careNeed != null )
+            if ( careNeed != null && CanAccessCareNeed( careNeed ) )
             {
                 var changes = new History.HistoryChangeList();
                 var snoozeValue = CareUtilities.DefinedValueFromCache( rocks.kfs.StepsToCare.SystemGuid.DefinedValue.CARE_NEED_STATUS_SNOOZED );
@@ -1817,7 +1912,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                 if ( snoozeChildNeeds && careNeed.ChildNeeds.Any() )
                 {
-                    foreach ( var childneed in careNeed.ChildNeeds )
+                    foreach ( var childneed in careNeed.ChildNeeds.Where( CanAccessCareNeed ).ToList() )
                     {
                         var childNeedChanges = new History.HistoryChangeList();
                         History.EvaluateChange( changes, "Child Need Status", childneed.StatusValueId, snoozeValue, snoozeValue.Id );
@@ -1873,7 +1968,7 @@ namespace RockWeb.Plugins.rocks_kfs.StepsToCare
 
                 if ( snoozeChildNeeds && careNeed.ChildNeeds.Any() )
                 {
-                    foreach ( var childneed in careNeed.ChildNeeds )
+                    foreach ( var childneed in careNeed.ChildNeeds.Where( CanAccessCareNeed ).ToList() )
                     {
                         createNote( rockContext, childneed.Id, $"Marked \"{GetAttributeValue( AttributeKey.SnoozedButtonText )}\" from Parent Need" );
                     }
